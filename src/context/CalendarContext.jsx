@@ -6,11 +6,11 @@ const CalendarContext = createContext(null)
 
 export function CalendarProvider({ children }) {
   const { user } = useAuth()
-  const { events, loading, error } = useEvents(user?.uid)
+  const { events, loading, error, refetch } = useEvents(user?.uid)
 
   const value = useMemo(
-    () => ({ events, loading, error }),
-    [events, loading, error],
+    () => ({ events, loading, error, refetch }),
+    [events, loading, error, refetch],
   )
 
   return <CalendarContext.Provider value={value}>{children}</CalendarContext.Provider>

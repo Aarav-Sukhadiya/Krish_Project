@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import Button from '../components/ui/Button.jsx'
 import Spinner from '../components/ui/Spinner.jsx'
 import { buildEventsFromGrid, guessMapping, parseFile } from '../services/importer.js'
 import { batchCreateEvents, deleteAllUserEvents } from '../services/events.js'
 import { useAuth } from '../hooks/useAuth.js'
+import { useCalendar } from '../context/CalendarContext.jsx'
 import { DAY_NAMES_LONG } from '../utils/time.js'
 
 export default function ImportPage() {
@@ -14,8 +15,10 @@ export default function ImportPage() {
   const [committing, setCommitting] = useState(false)
   const [replaceExisting, setReplaceExisting] = useState(false)
   const [error, setError] = useState(null)
+  const [successCount, setSuccessCount] = useState(0)
   const [fileName, setFileName] = useState(null)
   const { user } = useAuth()
+  const { refetch } = useCalendar()
   const navigate = useNavigate()
 
   async function onFile(e) {
@@ -55,6 +58,7 @@ export default function ImportPage() {
         calendarId: user.uid,
       }))
       await batchCreateEvents(enriched)
+      await refetch()
       navigate('/calendar')
     } catch (err) {
       setError(err.message)

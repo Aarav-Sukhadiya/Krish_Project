@@ -38,6 +38,15 @@ export function subscribeToUserEvents(uid, onData, onError) {
   )
 }
 
+export async function fetchUserEvents(uid) {
+  if (!db || !uid) return []
+  const q = query(collection(db, EVENTS), where('ownerUid', '==', uid))
+  const snap = await getDocs(q)
+  const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+  list.sort(compareByStart)
+  return list
+}
+
 function bookingFromEvent(eventId, ev) {
   return {
     eventId,

@@ -20,7 +20,7 @@ import {
 import { createEvent, deleteEvent, updateEvent } from '../services/events.js'
 
 export default function CalendarPage() {
-  const { events, loading } = useCalendar()
+  const { events, loading, refetch } = useCalendar()
   const { user } = useAuth()
   const [params, setParams] = useSearchParams()
   const view = params.get('view') === 'day' ? 'day' : 'week'
@@ -29,6 +29,7 @@ export default function CalendarPage() {
 
   const [editing, setEditing] = useState(null) // event or 'new' or null
   const [submitting, setSubmitting] = useState(false)
+  const [modalError, setModalError] = useState(null)
 
   const dayEvents = useMemo(
     () => events.filter((e) => isEventOnDay(e, anchor)),
@@ -51,6 +52,7 @@ export default function CalendarPage() {
 
   async function onSubmit(payload) {
     setSubmitting(true)
+    setModalError(null)
     try {
       if (editing === 'new') {
         await createEvent({
@@ -61,7 +63,11 @@ export default function CalendarPage() {
       } else if (editing) {
         await updateEvent(editing.id, payload)
       }
+      await refetch()
       setEditing(null)
+    } catch (err) {
+      console.error('Event save failed:', err)
+      setModalError(err.message || 'Save failed. Check the console for details.')
     } finally {
       setSubmitting(false)
     }
@@ -70,12 +76,22 @@ export default function CalendarPage() {
   async function onDelete() {
     if (!editing || editing === 'new') return
     setSubmitting(true)
+    setModalError(null)
     try {
       await deleteEvent(editing.id)
+      await refetch()
       setEditing(null)
+    } catch (err) {
+      console.error('Event delete failed:', err)
+      setModalError(err.message || 'Delete failed. Check the console for details.')
     } finally {
       setSubmitting(false)
     }
+  }
+
+  function closeModal() {
+    setEditing(null)
+    setModalError(null)
   }
 
   return (
@@ -145,9 +161,14 @@ export default function CalendarPage() {
 
       <Modal
         open={Boolean(editing)}
-        onClose={() => setEditing(null)}
+        onClose={closeModal}
         title={editing === 'new' ? 'New event' : 'Edit event'}
       >
+        {modalError && (
+          <div className="mb-3 rounded-md border border-red-300 bg-red-50 p-2 text-xs text-red-800">
+            {modalError}
+          </div>
+        )}
         <EventForm
           initial={editing === 'new' ? null : editing}
           onSubmit={onSubmit}
