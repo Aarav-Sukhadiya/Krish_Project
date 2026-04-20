@@ -10,11 +10,11 @@ import { DAY_NAMES_LONG } from '../utils/time.js'
 export default function ImportPage() {
   const fileRef = useRef(null)
   const [rows, setRows] = useState(null)
-  const [mapping, setMapping] = useState(null)
   const [parsing, setParsing] = useState(false)
   const [committing, setCommitting] = useState(false)
   const [replaceExisting, setReplaceExisting] = useState(false)
   const [error, setError] = useState(null)
+  const [fileName, setFileName] = useState(null)
   const { user } = useAuth()
   const navigate = useNavigate()
 
@@ -23,10 +23,11 @@ export default function ImportPage() {
     if (!file) return
     setParsing(true)
     setError(null)
+    setRows(null)
+    setFileName(file.name)
     try {
       const parsed = await parseFile(file)
       setRows(parsed)
-      setMapping(guessMapping(parsed))
     } catch (err) {
       setError(`Failed to parse file: ${err.message}`)
     } finally {
@@ -34,15 +35,13 @@ export default function ImportPage() {
     }
   }
 
-  const previewEvents = useMemo(() => {
-    if (!rows || !mapping) return []
-    try {
-      return buildEventsFromGrid(rows, mapping)
-    } catch (err) {
-      console.error(err)
-      return []
-    }
-  }, [rows, mapping])
+  const { mapping, previewEvents, detectionOk } = useMemo(() => {
+    if (!rows) return { mapping: null, previewEvents: [], detectionOk: false }
+    const m = guessMapping(rows)
+    const ok = m.timeCol >= 0 && Object.keys(m.dayCols).length > 0
+    const events = ok ? buildEventsFromGrid(rows, m) : []
+    return { mapping: m, previewEvents: events, detectionOk: ok }
+  }, [rows])
 
   async function onImport() {
     if (!user || !previewEvents.length) return
@@ -64,24 +63,15 @@ export default function ImportPage() {
     }
   }
 
-  function updateDayCol(day, col) {
-    setMapping((m) => ({
-      ...m,
-      dayCols: { ...m.dayCols, [day]: col === '' ? null : Number(col) },
-    }))
-  }
-
-  const columnCount = rows?.[0]?.length || 0
-
   return (
-    <div className="mx-auto max-w-5xl p-4">
+    <div className="mx-auto max-w-3xl p-4">
       <h1 className="text-xl font-semibold text-slate-900">Import timetable</h1>
       <p className="mt-1 text-sm text-slate-500">
-        Upload a <code>.xlsx</code> or <code>.csv</code>. We'll parse cells like{' '}
+        Upload a <code>.xlsx</code> or <code>.csv</code> and hit import. We'll parse cells like{' '}
         <code>Subject [Instructor] [Room]</code> and consolidate adjacent 15-minute rows.
       </p>
 
-      <div className="mt-4 card p-4">
+      <div className="mt-4 card p-6 text-center">
         <input
           ref={fileRef}
           type="file"
@@ -89,15 +79,24 @@ export default function ImportPage() {
           onChange={onFile}
           className="hidden"
         />
-        <div className="flex items-center gap-3">
-          <Button onClick={() => fileRef.current?.click()}>Choose file…</Button>
-          {parsing && <Spinner label="Parsing…" />}
-          {rows && !parsing && (
-            <span className="text-xs text-slate-500">
-              {rows.length} rows × {columnCount} columns
-            </span>
-          )}
-        </div>
+        <Button onClick={() => fileRef.current?.click()}>
+          {fileName ? 'Choose a different file' : 'Choose file'}
+        </Button>
+        {fileName && (
+          <div className="mt-2 text-xs text-slate-500">
+            {fileName}
+            {rows && !parsing && (
+              <span className="ml-2">
+                ({rows.length} rows × {rows[0]?.length || 0} cols)
+              </span>
+            )}
+          </div>
+        )}
+        {parsing && (
+          <div className="mt-3">
+            <Spinner label="Parsing…" />
+          </div>
+        )}
       </div>
 
       {error && (
@@ -106,72 +105,43 @@ export default function ImportPage() {
         </div>
       )}
 
-      {rows && (
+      {rows && !parsing && !detectionOk && (
+        <div className="mt-4 card border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <div className="font-semibold">Couldn't detect your timetable structure.</div>
+          <p className="mt-1 text-xs">
+            Make sure your file has a column with time ranges (like <code>09:00-10:00</code> or{' '}
+            <code>9am-10am</code>) and header cells named <code>Mon</code>, <code>Tue</code>,
+            etc. You can try{' '}
+            <a href="/sample-timetable.csv" className="underline" download>
+              the sample CSV
+            </a>{' '}
+            to see the expected format.
+          </p>
+        </div>
+      )}
+
+      {rows && !parsing && detectionOk && (
         <>
           <div className="mt-4 card p-4">
-            <h2 className="text-sm font-semibold text-slate-800">Column mapping</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Tell us which column holds time slots and which columns belong to each weekday.
-            </p>
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <label className="text-xs">
-                <span className="mb-1 block font-medium text-slate-600">Time column</span>
-                <select
-                  className="input"
-                  value={mapping.timeCol}
-                  onChange={(e) =>
-                    setMapping((m) => ({ ...m, timeCol: Number(e.target.value) }))
-                  }
-                >
-                  {Array.from({ length: columnCount }).map((_, i) => (
-                    <option key={i} value={i}>
-                      Column {i + 1}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-xs">
-                <span className="mb-1 block font-medium text-slate-600">Start row</span>
-                <input
-                  type="number"
-                  min={0}
-                  className="input"
-                  value={mapping.startRow}
-                  onChange={(e) =>
-                    setMapping((m) => ({ ...m, startRow: Number(e.target.value) || 0 }))
-                  }
-                />
-              </label>
-              {DAY_NAMES_LONG.map((n, idx) => (
-                <label key={n} className="text-xs">
-                  <span className="mb-1 block font-medium text-slate-600">{n}</span>
-                  <select
-                    className="input"
-                    value={mapping.dayCols[idx] ?? ''}
-                    onChange={(e) => updateDayCol(idx, e.target.value)}
-                  >
-                    <option value="">— none —</option>
-                    {Array.from({ length: columnCount }).map((_, i) => (
-                      <option key={i} value={i}>
-                        Column {i + 1}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-800">
+                  {previewEvents.length} events detected
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Time column: #{mapping.timeCol + 1} · Days mapped:{' '}
+                  {Object.keys(mapping.dayCols).length}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="mt-4 card p-4">
-            <h2 className="text-sm font-semibold text-slate-800">
-              Preview ({previewEvents.length} events)
-            </h2>
             {previewEvents.length === 0 ? (
               <p className="mt-2 text-xs text-slate-500">
-                No events detected — double-check the column mapping above.
+                No events parsed — the mapping looks right but none of the cells contain
+                recognizable content. Are the cells empty?
               </p>
             ) : (
-              <div className="mt-2 max-h-72 overflow-y-auto text-xs">
+              <div className="mt-3 max-h-72 overflow-y-auto text-xs">
                 <table className="w-full">
                   <thead className="sticky top-0 bg-white text-left text-slate-500">
                     <tr>
@@ -197,7 +167,9 @@ export default function ImportPage() {
                   </tbody>
                 </table>
                 {previewEvents.length > 100 && (
-                  <div className="mt-2 text-slate-400">+ {previewEvents.length - 100} more…</div>
+                  <div className="mt-2 text-slate-400">
+                    + {previewEvents.length - 100} more…
+                  </div>
                 )}
               </div>
             )}
@@ -212,10 +184,7 @@ export default function ImportPage() {
               />
               Replace my existing events
             </label>
-            <Button
-              disabled={!previewEvents.length || committing}
-              onClick={onImport}
-            >
+            <Button disabled={!previewEvents.length || committing} onClick={onImport}>
               {committing ? 'Importing…' : `Import ${previewEvents.length} events`}
             </Button>
           </div>

@@ -118,35 +118,60 @@ function commit(active, dayOfWeek, out) {
   })
 }
 
-// Heuristic: scan the first few rows to guess which column is the time column
-// and which columns correspond to Mon–Fri.
+// Heuristic: scan rows to guess which column is the time column and which
+// columns correspond to Mon–Fri. Tolerant of header rows, blank rows, and
+// day abbreviations of varying length.
 export function guessMapping(rows) {
-  const scanRows = Math.min(rows.length, 10)
+  const maxRow = rows.length
+  const maxCol = Math.max(...rows.slice(0, Math.min(maxRow, 30)).map((r) => r?.length || 0))
+
+  // Time column: whichever column contains the most parseable time slots.
   let timeCol = -1
-  for (let c = 0; c < (rows[0]?.length || 0); c += 1) {
+  let bestTimeHits = 0
+  for (let c = 0; c < maxCol; c += 1) {
     let hits = 0
-    for (let r = 0; r < scanRows; r += 1) {
+    for (let r = 0; r < maxRow; r += 1) {
       if (parseSlot(rows[r]?.[c])) hits += 1
     }
-    if (hits >= 2) {
+    if (hits > bestTimeHits) {
+      bestTimeHits = hits
       timeCol = c
+    }
+  }
+
+  // Start row: first row where the time column has a parseable slot.
+  let startRow = 1
+  for (let r = 0; r < maxRow; r += 1) {
+    if (parseSlot(rows[r]?.[timeCol])) {
+      startRow = r
       break
     }
   }
 
-  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  // Day columns: scan all rows above startRow for cells that start with a day name.
+  const dayPatterns = [
+    { idx: 0, prefixes: ['sun'] },
+    { idx: 1, prefixes: ['mon'] },
+    { idx: 2, prefixes: ['tue', 'tues'] },
+    { idx: 3, prefixes: ['wed'] },
+    { idx: 4, prefixes: ['thu', 'thurs'] },
+    { idx: 5, prefixes: ['fri'] },
+    { idx: 6, prefixes: ['sat'] },
+  ]
   const dayCols = {}
-  for (let r = 0; r < scanRows; r += 1) {
+  const headerEnd = Math.max(1, startRow + 1)
+  for (let r = 0; r < Math.min(headerEnd, maxRow); r += 1) {
     const row = rows[r] || []
     row.forEach((cell, c) => {
-      const lower = cell.toLowerCase()
-      dayNames.forEach((n, i) => {
-        if (lower.startsWith(n.toLowerCase()) && dayCols[i] == null) {
-          dayCols[i] = c
+      const lower = (cell || '').toLowerCase().trim()
+      for (const { idx, prefixes } of dayPatterns) {
+        if (dayCols[idx] != null) continue
+        if (prefixes.some((p) => lower === p || lower.startsWith(p))) {
+          dayCols[idx] = c
         }
-      })
+      }
     })
   }
 
-  return { timeCol, dayCols, startRow: 1 }
+  return { timeCol, dayCols, startRow }
 }
